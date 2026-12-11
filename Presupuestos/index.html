@@ -889,7 +889,7 @@ button.alert:hover{border-color:var(--line-strong);background:var(--sunk);transf
    ===================================================================== */
 const KEY = "tarifa3d.v2";
 const BUILD_LINKS = {"instagram":"https://www.instagram.com/conarte3d/","repo":"https://github.com/PabloCasar/platequote","donate":"https://paypal.me/pablocasar"};   // lo rellena publicar.ps1: {repo, donate}
-const BUILD_BRAND = {"theme":"conarte","name":"ConArte3D","tagline":"Hecho capa a capa. Creado contigo.","symbol":"../ConArte3D/ConArte3D_kit_marca/01_logos/simbolo_compacto.svg","wordmark":"../ConArte3D/ConArte3D_kit_marca/01_logos/nombre_color.svg","wordmarkDark":"../ConArte3D/ConArte3D_kit_marca/01_logos/nombre_blanco.svg","thanks":"Gracias por dar forma a tus ideas."};   // lo rellena publicar.ps1 con la marca de movil/config.json
+const BUILD_BRAND = {"theme":"conarte","name":"ConArte3D","tagline":"Hecho capa a capa. Creado contigo.","symbol":"../ConArte3D/_Marca/ConArte3D_kit_marca/01_logos/simbolo_compacto.svg","wordmark":"../ConArte3D/_Marca/ConArte3D_kit_marca/01_logos/nombre_color.svg","wordmarkDark":"../ConArte3D/_Marca/ConArte3D_kit_marca/01_logos/nombre_blanco.svg","thanks":"Gracias por dar forma a tus ideas."};   // lo rellena publicar.ps1 con la marca de movil/config.json
 const ICON_X = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const ICON_PLUS = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 const STATUSES = [
@@ -1166,7 +1166,7 @@ function lineCost(l, q, ord){
     labor: g("laborMin")/60*num(S.laborHour)*q,
     finish: (g("finishMin")/60*num(S.laborHour) + g("finishEur"))*q,
     extras: g("extras")*q, accs: accUnitCost(l)*q, design: num(l.designH)*num(S.designHour)};
-  return {o, cost: Object.values(o).reduce((a,b)=>a+b, 0), U};
+  return {o, cost: Object.values(o).reduce((a,b)=>a+b, 0), U, work: o.labor + o.design + g("finishMin")/60*num(S.laborHour)*q};
 }
 // over: {lineId, qty} cambia la cantidad de una pieza; {platform} simula otro canal
 function calcOrder(order, over){
@@ -1216,16 +1216,21 @@ function calcOrder(order, over){
   o.fixed = orderFixed;
   const cost = sumCost + orderFixed;
   const profit = net - fees - cost - shipCost;
+  const work = rows.reduce((a,r) => a + r.work, 0); // tiempo propio: mano de obra, diseño y minutos de acabado
   const dPreset = S.discountPresets.find(x => x.id === d.type);
   return {rows, o, cost, goods, dAmt, rAmt, dLabel: d.note || ("Descuento " + (dPreset ? dPreset.name.toLowerCase() : "")).trim(),
-    shipCost, shipGross, total, vat, fees, profit, net, vatF, platform:pl.name, platformId:pl.id,
+    shipCost, shipGross, total, vat, fees, profit, net, vatF, work, cash: cost - work, profitPre: profit + work, platform:pl.name, platformId:pl.id,
     margin: net > 0 ? profit/net : 0, markupReal: cost > 0 ? profit/cost : 0, units: rows.reduce((a,r)=>a+r.q,0)};
 }
 function snapshot(order){
   const r = calcOrder(order); if (r.error) return null;
-  return {total:r.total, goods:r.goods, dAmt:r.dAmt, rAmt:r.rAmt, shipGross:r.shipGross, vat:r.vat, fees:r.fees, cost:r.cost, profit:r.profit, units:r.units};
+  return {total:r.total, goods:r.goods, dAmt:r.dAmt, rAmt:r.rAmt, shipGross:r.shipGross, vat:r.vat, fees:r.fees, cost:r.cost, profit:r.profit, units:r.units, work:r.work};
 }
-const figures = o => o.snap || snapshot(o);
+const figures = o => { // los pedidos congelados antiguos no guardan «work»: se calcula con los datos actuales
+  const s = o.snap || snapshot(o);
+  if (s && s.work == null){ const r = calcOrder(o); return Object.assign({}, s, {work: r.error ? 0 : r.work}); }
+  return s;
+};
 
 /* =====================================================================
    Almacenamiento
@@ -2110,11 +2115,14 @@ function renderSummary(){
       <ul class="legend">
         ${segs.map(li).join("")}
         <li class="sep"><span class="dot" style="background:transparent"></span>Coste del pedido<span class="v">${eur(r.cost)}</span></li>
+        <li><span class="dot" style="background:transparent"></span>· de ello, tu trabajo<span class="v">${eur(r.work)}</span></li>
+        <li><span class="dot" style="background:transparent"></span>· gastos reales (sin tu trabajo)<span class="v">${eur(r.cash)}</span></li>
         ${after.filter(s => s[0] !== "Beneficio").map(li).join("")}
         ${r.dAmt > 0 ? `<li class="neg"><span class="dot" style="background:transparent"></span>${esc(r.dLabel)} (ya restado)<span class="v">−${eur(r.dAmt)}</span></li>` : ""}
         ${r.rAmt ? `<li class="neg"><span class="dot" style="background:transparent"></span>Redondeo manual<span class="v">${r.rAmt > 0 ? "+" : "−"}${eur(Math.abs(r.rAmt))}</span></li>` : ""}
       </ul>
       <div class="profit"><span>Beneficio neto · ${fmtN(r.markupReal*100,1)} % sobre coste · ${fmtN(r.margin*100,1)} % del precio</span><b class="${r.profit<0?"neg":""}">${eur(r.profit)}</b></div>
+      <div class="profit" style="margin-top:8px"><span>Margen antes de pagar tu trabajo (lo que queda tras los gastos reales)</span><b class="${r.profitPre<0?"neg":""}">${eur(r.profitPre)}</b></div>
       ${warns}
       ${noTime ? `<p class="note">Falta el tiempo de impresión en alguna pieza.</p>` : ""}
       ${r.rows.some(x => num(x.l.priceOverride) > 0) ? `<p class="note">* Precio fijado a mano.</p>` : ""}
@@ -2522,12 +2530,12 @@ $("#spoolsWrap").addEventListener("click", async e => {
    ===================================================================== */
 function monthly(){
   const m = new Map();
-  const get = k => { if (!m.has(k)) m.set(k, {k, n:0, total:0, vat:0, fees:0, cost:0, profit:0, filament:0}); return m.get(k); };
+  const get = k => { if (!m.has(k)) m.set(k, {k, n:0, total:0, vat:0, fees:0, cost:0, profit:0, work:0, filament:0}); return m.get(k); };
   for (const o of DB.orders){
     if (o.status !== "cobrado" || o.deletedAt) continue;
     const s = figures(o); if (!s) continue;
     const r = get(monthKey(o.paidAt || o.updated));
-    r.n++; r.total += s.total; r.vat += s.vat; r.fees += s.fees; r.cost += s.cost; r.profit += s.profit;
+    r.n++; r.total += s.total; r.vat += s.vat; r.fees += s.fees; r.cost += s.cost; r.profit += s.profit; r.work += s.work || 0;
   }
   for (const b of DB.spools) if (b.date) get(monthKey(b.date)).filament += num(b.price);
   return [...m.values()].sort((a,b) => b.k.localeCompare(a.k));
@@ -2557,6 +2565,8 @@ function renderReport(){
   $("#reportKpis").innerHTML = `
     <div class="kpi"><span>Facturado en ${y}</span><b>${eur(sum(yr,"total"))}</b></div>
     <div class="kpi"><span>Beneficio en ${y}</span><b>${eur(sum(yr,"profit"))}</b></div>
+    <div class="kpi"><span>Gastos reales en ${y} (sin tu trabajo)</span><b>${eur(sum(yr,"cost") - sum(yr,"work"))}</b></div>
+    <div class="kpi"><span>Margen en ${y} antes de pagar tu trabajo</span><b>${eur(sum(yr,"profit") + sum(yr,"work"))}</b></div>
     <div class="kpi"><span>Pendiente de cobro · ${pend.length}</span><b>${eur(sum(pend,"total"))}</b></div>
     <div class="kpi"><span>Presupuestos enviados · ${sent.length}</span><b>${eur(sum(sent,"total"))}</b></div>`;
   const w = $("#reportWrap");
