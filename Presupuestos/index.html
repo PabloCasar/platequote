@@ -282,7 +282,7 @@ dialog.ask.wide{width:min(640px,calc(100vw - 32px))}
 .cdl dd{margin:0;overflow-wrap:anywhere}
 @media (max-width:900px){ .clients{grid-template-columns:1fr} }
 dialog.ask::backdrop{background:rgba(0,0,0,.45)}
-dialog.ask p{margin:0 0 16px;font-size:15px}
+dialog.ask p{margin:0 0 16px;font-size:15px;white-space:pre-line}
 dialog.ask textarea{font-family:var(--mono);font-size:13px;min-height:90px;margin-bottom:14px}
 dialog.ask .row-actions{justify-content:flex-end}
 .btn.danger-solid{background:var(--bad);border-color:var(--bad);color:#fff}
@@ -1377,6 +1377,7 @@ const driveClientId = () => (lsGet("tarifa3d.gclient") || DRIVE_CLIENT_ID || "")
 const DRIVE_OK = () => !!driveClientId() && /^https?:$/.test(location.protocol);
 let gTok = null, gTokExp = 0, gClient = null, gWait = null, gisLoad = null;
 let driveDiag = {created:false, name:""}; // qué encontró la última conexión con Drive (para avisar si crea una carpeta nueva y vacía)
+let loadDiag = {}; // resumen de la última carga desde el sitio de guardado (para el informe de conexión)
 let autoTap = false; // la reconexión automática con un toque se intenta UNA sola vez por carga; si falla, solo vale el botón
 function loadGis(){
   if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
@@ -1499,10 +1500,12 @@ async function loadFromStore(){
   const invFiles = await readFiles("facturas", i => i && i.id && i.number);
   files.forEach(o => delete o.figures);
   const before = new Set(DB.orders.map(o => o.id));
+  loadDiag = {datos: !!data, remoteOrders: data && data.orders ? data.orders.length : 0, remoteProducts: data && data.products ? data.products.length : 0, files: files.length, localOrders: DB.orders.length, localProducts: DB.products.length};
   let merged = mergeData(JSON.parse(JSON.stringify(DB)), data);
   merged.orders = mergeLists(merged.orders, files);
   merged.invoices = mergeLists(merged.invoices, invFiles);
   DB = normalize(merged);
+  loadDiag.afterOrders = DB.orders.length; loadDiag.afterProducts = DB.products.length;
   fileMTime = mtime;
   for (const o of files) written.set(o.id, null); // se reescriben con su formato actual
   resetSeen(); cacheLocal();
@@ -1606,10 +1609,18 @@ async function connectDrive(quiet){
     await useStore(again ? store : driveStore(), "Guardando en Google Drive");
     const who = lsGet("tarifa3d.gmail") || "tu cuenta";
     if (driveDiag.created) toast("⚠ Conectado como " + who + ", pero NO he encontrado la carpeta «" + driveDiag.name + "»: he creado una nueva y vacía. Prueba con otra cuenta de Google.");
-    else if (!quiet) toast("Conectado como " + who + " · carpeta «" + driveFolderName + "» · " + DB.orders.filter(o => !isBlank(o)).length + " pedidos");
+    else if (!quiet){
+      const L = loadDiag;
+      await ask("Conectado con Google Drive\n\nCuenta: " + who + "\nCarpeta: «" + driveFolderName + "» (" + (driveDiag.created ? "NUEVA, vacía" : "ya existía") + ")\n" +
+        "datos.json en Drive: " + (L.datos ? "sí" : "NO") + " · " + L.remoteOrders + " pedidos, " + L.remoteProducts + " productos\n" +
+        "Archivos sueltos en pedidos/: " + L.files + "\n" +
+        "En este navegador antes: " + L.localOrders + " pedidos, " + L.localProducts + " productos\n" +
+        "Ahora: " + L.afterOrders + " pedidos, " + L.afterProducts + " productos\n" +
+        "Estado: " + fileState + (lastErr ? " · " + lastErr : ""), {ok: "Entendido", cancel: null});
+    }
   } catch(e){
     if (store && store.kind === "drive") storeFailed(e.auth ? e : Object.assign(e, {auth:true}));
-    if (!quiet) toast("No se pudo conectar con Google Drive: " + e.message);
+    if (!quiet) await ask("No se pudo conectar con Google Drive.\n\nMotivo: " + (e && e.message || e), {ok: "Entendido", cancel: null});
   }
 }
 async function reconnect(){
