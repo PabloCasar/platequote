@@ -868,6 +868,33 @@ button.alert:hover{border-color:var(--line-strong);background:var(--sunk);transf
     </div>
   </form>
 </dialog>
+<dialog class="ask wide" id="prodDlg" aria-labelledby="prodDlgTitle">
+  <form method="dialog" id="prodForm">
+    <h2 id="prodDlgTitle" style="font-size:18px;margin-bottom:14px">Producto del catálogo</h2>
+    <div class="grid wide">
+      <label class="field"><span>Nombre *</span><input data-pf="name" required></label>
+      <label class="field"><span>Precio de venta por unidad (€)</span><input data-pf="price" type="number" step="0.01" min="0" placeholder="vacío = según margen"></label>
+    </div>
+    <label class="field" style="margin-top:14px"><span>Descripción</span><input data-pf="desc"></label>
+    <div class="grid" style="margin-top:14px">
+      <label class="field"><span>Filamento (g por placa)</span><input data-pf="g" type="number" step="0.1" min="0"></label>
+      <label class="field"><span>Horas por placa</span><input data-pf="h" type="number" step="1" min="0"></label>
+      <label class="field"><span>Minutos por placa</span><input data-pf="m" type="number" step="0.1" min="0"></label>
+      <label class="field"><span>Piezas por placa</span><input data-pf="perPlate" type="number" step="1" min="1"></label>
+    </div>
+    <div class="grid" style="margin-top:14px">
+      <label class="field"><span>Trabajo por unidad (min)</span><input data-pf="laborMin" type="number" step="0.5" min="0"></label>
+      <label class="field"><span>Acabado (min/ud)</span><input data-pf="finishMin" type="number" step="0.5" min="0"></label>
+      <label class="field"><span>Pintura y acabado (€/ud)</span><input data-pf="finishEur" type="number" step="0.01" min="0"></label>
+      <label class="field"><span>Otros extras (€/ud)</span><input data-pf="extras" type="number" step="0.01" min="0"></label>
+    </div>
+    <p class="note" id="prodNote" style="margin-top:10px"></p>
+    <div class="row-actions" style="margin-top:18px">
+      <button class="btn ghost" value="cancel" formnovalidate>Cancelar</button>
+      <button class="btn primary" value="ok">Guardar cambios</button>
+    </div>
+  </form>
+</dialog>
 <div class="toast" id="toast" role="status"></div>
 <dialog class="ask" id="askDlg" aria-labelledby="askMsg">
   <form method="dialog">
@@ -2321,14 +2348,33 @@ function renderCatalog(){
         <td>${fmtDate(p.updated)}</td>
         <td style="white-space:nowrap;text-align:right">
           <button class="btn sm" data-padd="${p.id}">Añadir al pedido</button>
+          <button class="btn ghost sm" data-pedit="${p.id}">Editar</button>
           <button class="btn ghost sm" data-pmk="${p.id}">Estudio de mercado</button>
           <button class="btn ghost sm danger" data-pdel="${p.id}" aria-label="Borrar del catálogo">${ICON_X}</button>
         </td></tr>`; }).join("")}
     </tbody></table>`;
 }
+async function editProduct(p){
+  if (!p) return;
+  const d = $("#prodDlg"), t = p.tpl, f0 = (t.filaments && t.filaments[0]) || {g:0};
+  const src = {name:p.name, desc:p.desc || "", price:t.priceOverride ?? "", g:f0.g, h:t.h, m:t.m, perPlate:t.perPlate, laborMin:t.laborMin, finishMin:t.finishMin, finishEur:t.finishEur, extras:t.extras};
+  $$("#prodDlg [data-pf]").forEach(el => el.value = src[el.dataset.pf] ?? "");
+  $("#prodDlgTitle").textContent = "Editar «" + p.name + "»";
+  $("#prodNote").textContent = (t.filaments || []).length > 1 ? "Esta pieza usa más de un filamento: aquí se edita el primero (" + (f0.mat || "") + "); los demás se conservan." : "";
+  const wait = waitDialog(d); d.showModal(); $("#prodDlg [data-pf=name]").focus();
+  if (await wait !== "ok") return;
+  const v = {}; $$("#prodDlg [data-pf]").forEach(el => v[el.dataset.pf] = el.value.trim());
+  if (!v.name) return;
+  p.name = v.name; p.desc = v.desc;
+  Object.assign(t, {desc:v.desc, priceOverride: v.price === "" ? null : num(v.price), h:num(v.h), m:num(v.m), perPlate:Math.max(1, Math.round(num(v.perPlate)) || 1),
+    laborMin:num(v.laborMin), finishMin:num(v.finishMin), finishEur:num(v.finishEur), extras:num(v.extras)});
+  if (t.filaments && t.filaments[0]) t.filaments[0].g = num(v.g);
+  p.updated = new Date().toISOString(); persist(); renderCatalog(); toast("Producto actualizado");
+}
 $("#catalogWrap").addEventListener("click", async e => {
-  const a = e.target.closest("[data-padd]"), m = e.target.closest("[data-pmk]"), d = e.target.closest("[data-pdel]");
+  const a = e.target.closest("[data-padd]"), m = e.target.closest("[data-pmk]"), d = e.target.closest("[data-pdel]"), ed = e.target.closest("[data-pedit]");
   if (a) addProductToOrder(a.dataset.padd);
+  if (ed) editProduct(prodById(ed.dataset.pedit));
   if (m){ const p = prodById(m.dataset.pmk); copyText(marketPrompt(p.name, p.desc, `producto ${p.id} del catálogo`)); }
   if (d){ const p = prodById(d.dataset.pdel); if (!p || !(await ask(`¿Borrar «${p.name}» del catálogo? Los pedidos que lo usan no cambian.`, {ok:"Borrar", danger:true}))) return;
     for (const o of DB.orders) for (const l of o.lines) if (l.productId === p.id){ l.productId = null; if (!l.market && p.market) l.market = p.market; }
@@ -3467,7 +3513,7 @@ function renderHome(){
     : `<div class="empty"><b>${H("Todavía no hay pedidos", "No orders yet")}</b>${H("Crea el primero con «Nuevo pedido».", "Create the first one with “New order”.")}</div>`;
 
   const yTotal = sum(yr, "total"), parts = [
-    [H("Costes", "Costs"), sum(yr, "cost"), "--c-labor"], [H("Comisiones", "Fees"), sum(yr, "fees"), "--c-fees"], [H("IVA", "VAT"), sum(yr, "vat"), "--c-vat"],
+    [H("Gastos reales", "Real expenses"), sum(yr, "cost") - sum(yr, "work"), "--c-mat"], [H("Tu trabajo", "Your time"), sum(yr, "work"), "--c-labor"], [H("Comisiones", "Fees"), sum(yr, "fees"), "--c-fees"], [H("IVA", "VAT"), sum(yr, "vat"), "--c-vat"],
     [H("Envío", "Shipping"), Math.max(0, yTotal - sum(yr, "cost") - sum(yr, "fees") - sum(yr, "vat") - sum(yr, "profit")), "--c-ship"], [H("Beneficio", "Profit"), Math.max(0, sum(yr, "profit")), "--c-profit"]
   ].filter(p => p[1] > 0.5), pTot = parts.reduce((t, p) => t + p[1], 0);
   const splitHtml = pTot > 0
