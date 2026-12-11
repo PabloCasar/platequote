@@ -1647,7 +1647,8 @@ async function poll(force){
   try {
     await writing;
     const st = store;
-    if ((await st.head()) === fileMTime || st !== store) return;
+    const hv = await st.head(); lastSync = Date.now();
+    if (hv === fileMTime || st !== store) return;
     const {data, mtime} = await st.read("datos.json");
     if (!data || mtime === fileMTime) return;
     const keepLine = selLine;
@@ -1657,7 +1658,17 @@ async function poll(force){
     const ae = document.activeElement;
     if (!(ae && ae.matches("input,textarea,select"))) afterExternalLoad(msg);
     else { ensureCurrent(); renderSummary(); renderMarket(); renderFileChip(); toast(msg); }
-  } catch(e){ if (e.auth) storeFailed(e); }
+  } catch(e){ if (e.auth) storeFailed(e); else pollErr = e.message; }
+}
+let lastSync = 0, pollErr = "";
+// toque en la etiqueta «Guardando en Google Drive»: fuerza la lectura de Drive y dice qué ha pasado
+async function syncNow(){
+  pollErr = ""; const before = JSON.stringify(DB.orders.length) + fileMTime;
+  toast("Sincronizando con Drive…");
+  lastPoll = 0; saveT = saveT; await poll(true);
+  if (fileState !== "ok") return;
+  const hh = new Date(lastSync).toLocaleTimeString("es-ES", {hour:"2-digit", minute:"2-digit", second:"2-digit"});
+  toast(pollErr ? "No se pudo leer Drive: " + pollErr : (lastSync ? "Al día con Drive · " + hh + " · " : "") + DB.orders.filter(o => !isBlank(o)).length + " pedidos");
 }
 setInterval(poll, 3000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(true); });
@@ -1677,6 +1688,7 @@ $("#fileChip").onclick = () => {
   if (fileState === "permission") reconnect();
   else if (fileState === "error" && store && store.kind === "drive") connectDrive();
   else if (fileState === "none" || fileState === "folder" || fileState === "error"){ if (FS_OK) pickFolder(); else connectDrive(); }
+  else if (store && store.kind === "drive") syncNow();
   else showView("set");
 };
 function bannerDismissed(){ return lsGet(KEY + ".banner2") === "1"; }
