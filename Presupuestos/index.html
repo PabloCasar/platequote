@@ -708,6 +708,8 @@ button.alert:hover{border-color:var(--line-strong);background:var(--sunk);transf
     <div class="row-actions"><button type="button" class="btn" data-xlsx>Exportar a Excel</button></div>
   </div>
   <div class="kpis" id="reportKpis"></div>
+  <section class="panel" style="margin-bottom:20px"><h2>Por mes<span class="hint">últimos 12 meses · pedidos cobrados</span></h2><div id="reportChart"></div>
+    <div class="legend-row"><span><i style="background:var(--ch1)"></i>Facturado</span><span><i style="background:var(--c-mat)"></i>Gastos reales</span><span><i style="background:var(--c-labor)"></i>Tu trabajo</span><span><i style="background:var(--ch2)"></i>Beneficio</span><span>Importes en €</span></div></section>
   <div class="tbl-wrap" id="reportWrap"></div>
   <div class="vhead" style="margin-top:28px"><div><h2 style="font-size:20px">Facturas emitidas</h2><p>Numeración correlativa. Cada factura se guarda también en <code>Presupuestos/facturas/</code>.</p></div></div>
   <div class="tbl-wrap" id="invWrap"></div>
@@ -2604,9 +2606,32 @@ $("#invWrap").addEventListener("click", e => {
   if (v) printInvoice(DB.invoices.find(i => i.id === v.dataset.iview));
   if (c) cancelInvoice(DB.invoices.find(i => i.id === c.dataset.icancel));
 });
+// gráfico de barras por mes: facturado, gastos reales, tu trabajo y beneficio
+function reportChart(rows){
+  const el = $("#reportChart"); if (!el) return;
+  const months = rows.slice(0, 12).reverse().map(r => ({k:r.k, label:monthName(r.k).slice(0,3), long:monthName(r.k), total:r.total, cash:r.cost - r.work, work:r.work, profit:r.profit}));
+  if (!months.length){ el.innerHTML = ""; return; }
+  const W = 760, HH = 260, L = 44, T = 20, B = 26, R = 6, iw = W - L - R, ih = HH - T - B;
+  const max = niceMax(Math.max(...months.flatMap(m => [m.total, m.cash, m.work, Math.max(0, m.profit)])));
+  const gw = iw / months.length, S = [["total","--ch1","Facturado"],["cash","--c-mat","Gastos reales"],["work","--c-labor","Tu trabajo"],["profit","--ch2","Beneficio"]];
+  const bw = Math.min(16, gw * 0.7 / S.length), y = v => T + ih - (v / max) * ih;
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${HH}" role="img" aria-label="Facturado, gastos, trabajo y beneficio por mes">`;
+  for (const t of [0, .5, 1]){ const v = max * t; s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmtK(v)}</text>`; }
+  months.forEach((m, i) => {
+    const cx = L + gw * i + gw / 2;
+    S.forEach(([key, c, name], j) => {
+      const v = Math.max(0, m[key]); if (!(v > 0)) return;
+      const x = cx - (S.length * bw) / 2 + j * bw + 1, h = Math.max(2, (v / max) * ih), tip = `${m.long} · ${name}: ${eur(v)}`;
+      s += `<rect class="gbar" style="--i:${i * 4 + j};fill:var(${c})" x="${x.toFixed(1)}" y="${(T + ih - h).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${h.toFixed(1)}" rx="3" tabindex="0" data-tip="${esc(tip)}" aria-label="${esc(tip)}"/>`;
+    });
+    s += `<text x="${cx.toFixed(1)}" y="${HH - 6}" text-anchor="middle">${esc(m.label)}</text>`;
+  });
+  el.innerHTML = s + "</svg>";
+}
 function renderReport(){
   renderInvoices();
   const rows = monthly();
+  reportChart(rows);
   const pend = live().filter(o => o.status === "aceptado" || o.status === "impreso").map(figures).filter(Boolean);
   const sent = live().filter(o => o.status === "enviado").map(figures).filter(Boolean);
   const y = String(new Date().getFullYear()), yr = rows.filter(r => r.k.startsWith(y));
