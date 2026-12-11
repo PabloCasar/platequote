@@ -1347,6 +1347,7 @@ const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const driveClientId = () => (lsGet("tarifa3d.gclient") || DRIVE_CLIENT_ID || "").trim();
 const DRIVE_OK = () => !!driveClientId() && /^https?:$/.test(location.protocol);
 let gTok = null, gTokExp = 0, gClient = null, gWait = null, gisLoad = null;
+let autoTap = false; // la reconexión automática con un toque se intenta UNA sola vez por carga; si falla, solo vale el botón
 function loadGis(){
   if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
   return gisLoad = gisLoad || new Promise((res, rej) => {
@@ -1356,7 +1357,7 @@ function loadGis(){
   });
 }
 // pide un token; debe llamarse dentro de un clic (abre una ventanita de Google)
-function gToken(){
+function gToken(manual){
   return new Promise((res, rej) => {
     if (!(window.google && google.accounts && google.accounts.oauth2)) return rej(new Error("el acceso de Google aún no se ha cargado; vuelve a pulsar"));
     gWait = {res, rej};
@@ -1366,7 +1367,9 @@ function gToken(){
         gTok = r.access_token; gTokExp = Date.now() + (num(r.expires_in) || 3600) * 1000; w.res(); },
       error_callback: e => { const w = gWait; gWait = null; if (w) w.rej(new Error(e && e.type === "popup_closed" ? "se cerró la ventana de Google" : (e && (e.message || e.type)) || "cancelado")); }});
     const hint = lsGet("tarifa3d.gmail") || "";
-    gClient.requestAccessToken(Object.assign({prompt: lsGet("tarifa3d.gok") ? "" : "consent"}, hint ? {hint} : {}));
+    // al pulsar el botón se muestra siempre el selector de cuenta (el intento silencioso falla en algunos navegadores, p. ej. Opera GX)
+    const prompt = !lsGet("tarifa3d.gok") ? "consent" : manual ? "select_account" : "";
+    gClient.requestAccessToken(Object.assign({prompt}, hint ? {hint} : {}));
   });
 }
 // recuerda la cuenta de Google para que el reinicio de sesión sea silencioso
@@ -1441,7 +1444,7 @@ function driveStore(){
 // renueva el token aprovechando un toque del usuario cuando le quedan menos de 5 minutos
 document.addEventListener("pointerdown", () => {
   if (!store || store.kind !== "drive" || gWait) return;
-  if (fileState === "permission" && lsGet("tarifa3d.gok")){ connectDrive(true); return; }   // reconexión automática con el primer toque
+  if (fileState === "permission" && lsGet("tarifa3d.gok")){ if (!autoTap){ autoTap = true; connectDrive(true); } return; }   // reconexión automática con el primer toque
   if (fileState !== "ok") return;
   if (gTok && Date.now() > gTokExp - 5*60e3) gToken().then(() => writeAll()).catch(() => {});
 }, true);
@@ -1537,7 +1540,7 @@ async function initStorage(){
   if (lsGet("tarifa3d.store") === "drive" && DRIVE_OK()){
     store = driveStore(); fileState = "permission"; lastErr = "";
     // intento silencioso al abrir (si el navegador no permite la ventana, se reconecta con el primer toque)
-    loadGis().then(() => { if (lsGet("tarifa3d.gok") && fileState === "permission" && !gWait) connectDrive(true); })
+    loadGis().then(() => { if (lsGet("tarifa3d.gok") && fileState === "permission" && !gWait && !autoTap) connectDrive(true); })
       .catch(e => { lastErr = e.message; renderFileChip(); });
     return;
   }
@@ -1565,7 +1568,7 @@ async function pickFolder(){
 async function connectDrive(quiet){
   if (!DRIVE_OK()) return toast("Falta el ID de cliente de Google (Tarifas → Dónde se guarda)");
   try {
-    await gToken(); lsSet("tarifa3d.gok", "1"); rememberAccount();
+    await gToken(!quiet); lsSet("tarifa3d.gok", "1"); rememberAccount();
     const again = store && store.kind === "drive";
     if (!again){ store = null; fileState = "none"; }
     lsSet("tarifa3d.store", "drive");
