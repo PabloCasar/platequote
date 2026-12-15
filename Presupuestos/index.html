@@ -1391,7 +1391,10 @@ function loadGis(){
 function gToken(manual){
   return new Promise((res, rej) => {
     if (!(window.google && google.accounts && google.accounts.oauth2)) return rej(new Error("el acceso de Google aún no se ha cargado; vuelve a pulsar"));
-    gWait = {res, rej};
+    // si Google no devuelve nada en 60 s (ventana bloqueada o cerrada sin avisar), se avisa en vez de quedarse colgado
+    const tm = setTimeout(() => { if (gWait && gWait.rej === rej2){ gWait = null; rej(new Error("Google no ha respondido. Suele ser un bloqueador o los ajustes de privacidad del navegador (en Opera GX: desactiva el bloqueador de anuncios para esta página y permite ventanas emergentes). Prueba también en Chrome o Edge.")); } }, 60000);
+    const rej2 = e => { clearTimeout(tm); rej(e); }, res2 = v => { clearTimeout(tm); res(v); };
+    gWait = {res: res2, rej: rej2};
     if (!gClient) gClient = google.accounts.oauth2.initTokenClient({client_id: driveClientId(), scope: DRIVE_SCOPE,
       callback: r => { const w = gWait; gWait = null; if (!w) return;
         if (r.error) return w.rej(new Error(r.error_description || r.error));
@@ -1602,6 +1605,7 @@ async function pickFolder(){
 async function connectDrive(quiet){
   if (!DRIVE_OK()) return toast("Falta el ID de cliente de Google (Tarifas → Dónde se guarda)");
   try {
+    if (!quiet){ const t = $("#fileChip span"); if (t) t.textContent = "Conectando…"; }
     await gToken(!quiet); lsSet("tarifa3d.gok", "1"); rememberAccount();
     const again = store && store.kind === "drive";
     if (!again){ store = null; fileState = "none"; }
@@ -1620,6 +1624,7 @@ async function connectDrive(quiet){
     }
   } catch(e){
     if (store && store.kind === "drive") storeFailed(e.auth ? e : Object.assign(e, {auth:true}));
+    renderFileChip();
     if (!quiet) await ask("No se pudo conectar con Google Drive.\n\nMotivo: " + (e && e.message || e), {ok: "Entendido", cancel: null});
   }
 }
